@@ -447,6 +447,10 @@ function buildSummaryContext(payload) {
 }
 
 function buildStockSummaryData(context) {
+  if (hasBreakoutRetestAccumulationSetup(context)) {
+    return buildStockBreakoutRetestSummaryData(context);
+  }
+
   return {
     oneLineSummary: buildStockOneLineSummary(context),
     keyPoints: dedupe([
@@ -456,6 +460,47 @@ function buildStockSummaryData(context) {
       buildStockActionPoint(context),
     ]).slice(0, 4),
     lessons: dedupe([buildStockLessonPoint(context)]).slice(0, 2),
+  };
+}
+
+function buildStockBreakoutRetestSummaryData(context) {
+  const selector = createLineSelector(context.lines, context.memoLines);
+  const breakoutLine = pickStockSourceLine(
+    selector,
+    ["일봉", "저항", "저항선", "저항라인", "돌파", "뚫"],
+    "일봉 기준으로 보던 저항라인이 이미 돌파된 상태라는 점이 출발점이다."
+  );
+  const supportLine = pickStockSourceLine(
+    selector,
+    ["지지", "이제는 지지", "지지가 되는", "지지 지점"],
+    "이전 저항 구간은 이제 지지 역할을 하는 자리로 해석하고 있다."
+  );
+  const retestLine = pickStockSourceLine(
+    selector,
+    ["내려왔", "되돌림", "눌림", "지지 지점까지"],
+    "가격이 그 지지 지점까지 다시 내려온 상태로 보고 있다."
+  );
+  const rawAccumulationLine = pickStockSourceLine(
+    selector,
+    ["모아", "모아가기", "좋은 구간", "분할", "매수"],
+    ""
+  );
+  const accumulationLine =
+    isWeakAccumulationLine(rawAccumulationLine)
+      ? buildStockAccumulationFallback(retestLine)
+      : rawAccumulationLine;
+
+  return {
+    oneLineSummary: buildStockBreakoutRetestOneLine(breakoutLine, supportLine, accumulationLine),
+    keyPoints: dedupe([
+      makeOneLine(breakoutLine),
+      makeOneLine(supportLine),
+      makeOneLine(retestLine),
+      makeOneLine(accumulationLine),
+    ]).slice(0, 4),
+    lessons: [
+      "전문가 관점에서는 돌파 이후 첫 되돌림이 이전 저항을 지지로 전환시키는지 확인하는 과정이 중요하며, 그 지지가 유지될 때 눌림목 매집 논리가 더 선명해진다.",
+    ],
   };
 }
 
@@ -473,6 +518,22 @@ function buildAiColumnSummaryData(context) {
 
 function buildStockOneLineSummary(context) {
   return makeOneLine(`${buildStockFlowPoint(context)} ${buildStockActionPoint(context)}`);
+}
+
+function hasBreakoutRetestAccumulationSetup(context) {
+  const sourceText = context.sourceText.toLowerCase();
+  return (
+    hasAnyKeyword(sourceText, ["저항", "저항선", "저항라인", "돌파", "뚫"]) &&
+    hasAnyKeyword(sourceText, ["지지", "지지선", "지지 지점", "지지구간"]) &&
+    hasAnyKeyword(sourceText, ["내려왔", "되돌림", "눌림", "조정", "내려왔으니"]) &&
+    hasAnyKeyword(sourceText, ["모아", "분할", "매수", "모아가기"])
+  );
+}
+
+function buildStockBreakoutRetestOneLine(breakoutLine, supportLine, accumulationLine) {
+  return makeOneLine(
+    `${toSentenceFragment(breakoutLine)} ${toSentenceFragment(supportLine)} ${toSentenceFragment(accumulationLine)}.`
+  );
 }
 
 function buildStockFlowPoint(context) {
@@ -618,6 +679,33 @@ function describeMemoIntent(memoText, category) {
 
 function hasAnyKeyword(text, keywords) {
   return keywords.some((keyword) => text.includes(keyword.toLowerCase()));
+}
+
+function findSourceLine(context, keywords, fallback = "") {
+  const selector = createLineSelector(context.lines, context.memoLines);
+  return selector.pick(keywords) || fallback;
+}
+
+function pickStockSourceLine(selector, keywords, fallback = "") {
+  return selector.pick(keywords) || fallback;
+}
+
+function isWeakAccumulationLine(line) {
+  if (!line) return true;
+
+  const lowerLine = line.toLowerCase();
+  return (
+    !hasAnyKeyword(lowerLine, ["모아가기", "좋은 구간", "매수", "분할"]) ||
+    lowerLine === "하락에 모아가라는 말"
+  );
+}
+
+function buildStockAccumulationFallback(retestLine) {
+  if (hasAnyKeyword(retestLine.toLowerCase(), ["모아가기", "좋은 구간", "매수", "분할"])) {
+    return retestLine;
+  }
+
+  return "지지 구간까지 내려온 만큼 현재는 모아가기 좋은 자리로 볼 수 있다.";
 }
 
 function createLineSelector(...groups) {
@@ -798,7 +886,7 @@ async function copyResult() {
   }
 }
 
-function saveReport() {
+async function saveReport() {
   if (!state.summary) {
     setStatus("No summary to save.");
     return;
@@ -808,7 +896,18 @@ function saveReport() {
   state.savedReports = [report, ...state.savedReports].slice(0, 20);
   persistSavedReports();
   renderSavedReports();
-  setStatus("Report saved.");
+
+  try {
+    await exportReportArchive(report);
+    setStatus("Report saved to list, text, and JSON files.");
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      setStatus("Report saved to list. File save was canceled.");
+      return;
+    }
+
+    setStatus("Report saved to list, but file export failed.");
+  }
 }
 
 function createSavedReportRecord() {
@@ -827,6 +926,183 @@ function createSavedReportRecord() {
     })),
     summary: normalizeSummaryRecord(state.summary),
   };
+}
+
+async function exportReportArchive(report) {
+  const textFilename = buildReportArchiveFilename(report, "txt");
+  const jsonFilename = buildReportArchiveFilename(report, "json");
+  const textContent = formatReportArchiveText(report);
+  const jsonContent = formatReportArchiveJson(report);
+
+  if (canUseFilePicker()) {
+    await saveFileWithPicker({
+      filename: textFilename,
+      mimeType: "text/plain;charset=utf-8",
+      content: textContent,
+      description: "Text files",
+      extensions: [".txt"],
+      pickerId: "report-archive-text",
+    });
+
+    await saveFileWithPicker({
+      filename: jsonFilename,
+      mimeType: "application/json",
+      content: jsonContent,
+      description: "JSON files",
+      extensions: [".json"],
+      pickerId: "report-archive-json",
+    });
+
+    return;
+  }
+
+  downloadFile(textFilename, textContent, "text/plain;charset=utf-8");
+  downloadFile(jsonFilename, jsonContent, "application/json");
+}
+
+function canUseFilePicker() {
+  return typeof window.showSaveFilePicker === "function" && window.isSecureContext;
+}
+
+async function saveFileWithPicker({ filename, mimeType, content, description, extensions, pickerId }) {
+  const handle = await window.showSaveFilePicker({
+    suggestedName: filename,
+    id: pickerId,
+    startIn: "documents",
+    types: [
+      {
+        description,
+        accept: { [mimeType.split(";")[0]]: extensions },
+      },
+    ],
+  });
+
+  const writable = await handle.createWritable();
+  await writable.write(content);
+  await writable.close();
+}
+
+function downloadFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function formatReportArchiveText(report) {
+  return [
+    `REPORT ID: ${report.id}`,
+    `TITLE: ${report.title}`,
+    `CATEGORY: ${getCategoryLabel(report.category)}`,
+    `SAVED AT: ${report.savedAt}`,
+    "",
+    "[OCR TEXT]",
+    report.ocrText || "",
+    "",
+    "[USER MEMO]",
+    report.userMemo || "",
+    "",
+    "[ONE-LINE SUMMARY]",
+    report.summary.oneLineSummary || "",
+    "",
+    "[KEY POINTS]",
+    ...(report.summary.keyPoints || []).map((item) => `- ${item}`),
+    "",
+    "[LESSONS LEARNED]",
+    ...(report.summary.lessons || []).map((item) => `- ${item}`),
+    "",
+    "[IMAGES]",
+    ...formatReportImageLines(report.images || []),
+  ].join("\n").trim();
+}
+
+function formatReportArchiveJson(report) {
+  return JSON.stringify(
+    {
+      reportId: report.id,
+      title: report.title,
+      category: report.category,
+      categoryLabel: getCategoryLabel(report.category),
+      savedAt: report.savedAt,
+      raw: {
+        ocrText: report.ocrText || "",
+        userMemo: report.userMemo || "",
+      },
+      summary: {
+        oneLineSummary: report.summary.oneLineSummary || "",
+        keyPoints: report.summary.keyPoints || [],
+        lessonsLearned: report.summary.lessons || [],
+      },
+      images: (report.images || []).map((image) => ({
+        id: image.id,
+        name: image.name,
+        assetName: image.assetName,
+        createdAt: image.createdAt,
+      })),
+      exportMeta: {
+        exportedAt: new Date().toISOString(),
+        source: "screenshot-note-builder",
+        formatVersion: 1,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+function formatReportImageLines(images) {
+  if (!images.length) {
+    return ["- No images"];
+  }
+
+  return images.map((image, index) => {
+    return `- ${index + 1}. ${image.name} | ${image.assetName} | ${image.createdAt}`;
+  });
+}
+
+function buildReportArchiveFilename(report, extension) {
+  const stamp = formatFileTimestamp(report.savedAt);
+  const category = report.category === "ai_column" ? "ai-column" : "stock";
+  const title = slugifyFilenameSegment(report.title || "report");
+  return `${stamp}-${category}-${title}.${extension}`;
+}
+
+function formatFileTimestamp(value) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "report";
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const seconds = String(date.getSeconds()).padStart(2, "0");
+
+  return `${year}${month}${day}-${hours}${minutes}${seconds}`;
+}
+
+function slugifyFilenameSegment(value) {
+  const normalized = String(value || "")
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .toLowerCase();
+
+  return normalized.slice(0, 48) || "report";
 }
 
 function buildSavedReportTitle() {
