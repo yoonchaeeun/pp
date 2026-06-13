@@ -78,6 +78,12 @@ const state = {
   summary: null,
   nextAssetSequence: 1,
   savedReports: [],
+  savedReportFilters: {
+    query: "",
+    status: "all",
+    sort: "latest",
+    favoriteOnly: false,
+  },
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -95,22 +101,36 @@ const els = {
   captureList: $("#captureList"),
   ocrText: $("#ocrText"),
   userMemo: $("#userMemo"),
+  symbolInput: $("#symbolInput"),
+  tagsInput: $("#tagsInput"),
+  importanceInput: $("#importanceInput"),
+  importanceValue: $("#importanceValue"),
+  statusInput: $("#statusInput"),
+  favoriteInput: $("#favoriteInput"),
+  outcomeInput: $("#outcomeInput"),
   cleanText: $("#cleanTextButton"),
   generateSummary: $("#generateSummaryButton"),
   clearText: $("#clearTextButton"),
   clearAll: $("#clearAllButton"),
   copyResult: $("#copyResultButton"),
   saveReport: $("#saveReportButton"),
+  exportAllJson: $("#exportAllJsonButton"),
+  exportAllCsv: $("#exportAllCsvButton"),
   oneLineSummary: $("#oneLineSummary"),
   keyPoints: $("#keyPoints"),
   lessons: $("#lessons"),
   savedReportsCount: $("#savedReportsCount"),
   savedReportsList: $("#savedReportsList"),
+  savedSearchInput: $("#savedSearchInput"),
+  savedStatusFilter: $("#savedStatusFilter"),
+  savedSortSelect: $("#savedSortSelect"),
+  savedFavoriteFilter: $("#savedFavoriteFilter"),
 };
 
 hydrateSavedReports();
 renderCaptures();
 renderSavedReports();
+syncImportanceValue();
 
 els.categoryButtons.forEach((button) => {
   button.addEventListener("click", () => {
@@ -120,6 +140,13 @@ els.categoryButtons.forEach((button) => {
 });
 
 els.pickImages.addEventListener("click", () => els.imageInput.click());
+els.importanceInput?.addEventListener("input", syncImportanceValue);
+els.savedSearchInput?.addEventListener("input", handleSavedReportFilterChange);
+els.savedStatusFilter?.addEventListener("change", handleSavedReportFilterChange);
+els.savedSortSelect?.addEventListener("change", handleSavedReportFilterChange);
+els.savedFavoriteFilter?.addEventListener("change", handleSavedReportFilterChange);
+els.exportAllJson?.addEventListener("click", exportAllReportsJson);
+els.exportAllCsv?.addEventListener("click", exportAllReportsCsv);
 
 els.imageInput.addEventListener("change", (event) => {
   addFiles([...event.target.files]);
@@ -916,6 +943,12 @@ function createSavedReportRecord() {
     title: buildSavedReportTitle(),
     category: state.category,
     savedAt: new Date().toISOString(),
+    symbol: els.symbolInput?.value.trim() || "",
+    tags: parseTags(els.tagsInput?.value || ""),
+    importance: clampImportance(els.importanceInput?.value || 0),
+    status: normalizeTrackingStatus(els.statusInput?.value || "new"),
+    favorite: Boolean(els.favoriteInput?.checked),
+    outcome: els.outcomeInput?.value.trim() || "",
     ocrText: els.ocrText.value.trim(),
     userMemo: els.userMemo.value.trim(),
     images: state.captures.map(({ id, name, assetName, createdAt }) => ({
@@ -1026,37 +1059,66 @@ function formatReportArchiveText(report) {
 }
 
 function formatReportArchiveJson(report) {
-  return JSON.stringify(
-    {
-      reportId: report.id,
-      title: report.title,
-      category: report.category,
-      categoryLabel: getCategoryLabel(report.category),
-      savedAt: report.savedAt,
-      raw: {
-        ocrText: report.ocrText || "",
-        userMemo: report.userMemo || "",
-      },
-      summary: {
-        oneLineSummary: report.summary.oneLineSummary || "",
-        keyPoints: report.summary.keyPoints || [],
-        lessonsLearned: report.summary.lessons || [],
-      },
-      images: (report.images || []).map((image) => ({
-        id: image.id,
-        name: image.name,
-        assetName: image.assetName,
-        createdAt: image.createdAt,
-      })),
-      exportMeta: {
-        exportedAt: new Date().toISOString(),
-        source: "screenshot-note-builder",
-        formatVersion: 1,
-      },
+  return JSON.stringify(buildReportArchiveData(report), null, 2);
+}
+
+function buildReportArchiveData(report) {
+  const images = (report.images || []).map((image) => ({
+    id: image.id,
+    name: image.name,
+    assetName: image.assetName,
+    createdAt: image.createdAt,
+  }));
+
+  return {
+    schemaVersion: 1,
+    reportId: report.id,
+    title: report.title,
+    category: report.category,
+    sourceType: "screenshot_note",
+    savedAt: report.savedAt,
+    source: {
+      symbol: report.symbol || "",
+      author: "",
+      channel: "",
+      capturedAt: report.images?.[0]?.createdAt || report.savedAt,
+      language: hasHangulPattern(report.ocrText || report.userMemo || "") ? "ko" : "en",
     },
-    null,
-    2,
-  );
+    raw: {
+      ocrText: report.ocrText || "",
+      userMemo: report.userMemo || "",
+      images,
+    },
+    analysis: {
+      analysisVersion: "v1",
+      oneLineSummary: report.summary.oneLineSummary || "",
+      keyPoints: report.summary.keyPoints || [],
+      lessonsLearned: report.summary.lessons || [],
+      tags: report.tags || [],
+      confidence: null,
+    },
+    tracking: {
+      importance: clampImportance(report.importance),
+      favorite: Boolean(report.favorite),
+      status: normalizeTrackingStatus(report.status),
+      outcome: report.outcome || "",
+      reviewedAt: "",
+      reviewNotes: "",
+    },
+    links: {
+      rawTextFile: buildReportArchiveFilename(report, "txt"),
+      imagesFolder: "",
+    },
+    exportMeta: {
+      exportedAt: new Date().toISOString(),
+      source: "screenshot-note-builder",
+      formatVersion: 1,
+    },
+  };
+}
+
+function hasHangulPattern(text) {
+  return hangulPattern.test(text || "");
 }
 
 function formatReportImageLines(images) {
@@ -1143,9 +1205,98 @@ function loadSavedReport(reportId) {
   syncCategoryButtons();
   els.ocrText.value = report.ocrText || "";
   els.userMemo.value = report.userMemo || "";
+  if (els.symbolInput) els.symbolInput.value = report.symbol || "";
+  if (els.tagsInput) els.tagsInput.value = (report.tags || []).join(", ");
+  if (els.importanceInput) els.importanceInput.value = String(clampImportance(report.importance));
+  if (els.statusInput) els.statusInput.value = normalizeTrackingStatus(report.status);
+  if (els.favoriteInput) els.favoriteInput.checked = Boolean(report.favorite);
+  if (els.outcomeInput) els.outcomeInput.value = report.outcome || "";
+  syncImportanceValue();
   state.summary = normalizeSummaryRecord(report.summary);
   renderSummary(state.summary);
   setStatus("Saved report loaded.");
+}
+
+function handleSavedReportFilterChange() {
+  state.savedReportFilters.query = tidySentence(els.savedSearchInput?.value || "").toLowerCase();
+  state.savedReportFilters.status = els.savedStatusFilter?.value || "all";
+  state.savedReportFilters.sort = els.savedSortSelect?.value || "latest";
+  state.savedReportFilters.favoriteOnly = Boolean(els.savedFavoriteFilter?.checked);
+  renderSavedReports();
+}
+
+function exportAllReportsJson() {
+  if (state.savedReports.length === 0) {
+    setStatus("No saved reports to export.");
+    return;
+  }
+
+  const payload = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    count: state.savedReports.length,
+    reports: state.savedReports.map((report) => buildReportArchiveData(report)),
+  };
+
+  downloadFile(
+    `saved-reports-${formatFileTimestamp(new Date().toISOString())}.json`,
+    JSON.stringify(payload, null, 2),
+    "application/json",
+  );
+  setStatus("All saved reports exported as JSON.");
+}
+
+function exportAllReportsCsv() {
+  if (state.savedReports.length === 0) {
+    setStatus("No saved reports to export.");
+    return;
+  }
+
+  const rows = [
+    [
+      "reportId",
+      "title",
+      "category",
+      "savedAt",
+      "symbol",
+      "tags",
+      "importance",
+      "status",
+      "favorite",
+      "oneLineSummary",
+      "keyPoints",
+      "lessonsLearned",
+      "outcome",
+      "userMemo",
+      "ocrText",
+      "imageCount",
+    ],
+    ...state.savedReports.map((report) => [
+      report.id,
+      report.title,
+      report.category,
+      report.savedAt,
+      report.symbol || "",
+      (report.tags || []).join(", "),
+      String(clampImportance(report.importance)),
+      normalizeTrackingStatus(report.status),
+      report.favorite ? "true" : "false",
+      report.summary?.oneLineSummary || "",
+      (report.summary?.keyPoints || []).join(" | "),
+      (report.summary?.lessons || []).join(" | "),
+      report.outcome || "",
+      report.userMemo || "",
+      report.ocrText || "",
+      String((report.images || []).length),
+    ]),
+  ];
+
+  downloadFile(
+    `saved-reports-${formatFileTimestamp(new Date().toISOString())}.csv`,
+    rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n"),
+    "text/csv;charset=utf-8",
+  );
+  setStatus("All saved reports exported as CSV.");
 }
 
 function deleteSavedReport(reportId) {
@@ -1216,6 +1367,12 @@ function normalizeSavedReportRecord(report) {
     title: tidySentence(report.title || "Saved Report") || "Saved Report",
     category: report.category === "ai_column" ? "ai_column" : "stock",
     savedAt: report.savedAt || new Date().toISOString(),
+    symbol: String(report.symbol || ""),
+    tags: Array.isArray(report.tags) ? report.tags.map((item) => String(item)).filter(Boolean) : [],
+    importance: clampImportance(report.importance),
+    status: normalizeTrackingStatus(report.status),
+    favorite: Boolean(report.favorite),
+    outcome: String(report.outcome || ""),
     ocrText: String(report.ocrText || ""),
     userMemo: String(report.userMemo || ""),
     images: Array.isArray(report.images) ? report.images : [],
@@ -1233,26 +1390,33 @@ function normalizeSummaryRecord(summary) {
 
 function renderSavedReports() {
   const count = state.savedReports.length;
-  els.savedReportsCount.textContent = `${count} saved`;
+  const filteredReports = getFilteredSavedReports();
+  els.savedReportsCount.textContent = `${filteredReports.length} / ${count} saved`;
 
-  if (count === 0) {
+  if (filteredReports.length === 0) {
     els.savedReportsList.innerHTML = '<div class="empty-state">No saved reports</div>';
     return;
   }
 
-  els.savedReportsList.innerHTML = state.savedReports
+  els.savedReportsList.innerHTML = filteredReports
     .map((report) => {
       const meta = [
         getCategoryLabel(report.category),
+        report.symbol ? `Symbol ${report.symbol}` : "",
+        report.tags?.length ? `Tags ${report.tags.join(", ")}` : "",
+        `Importance ${clampImportance(report.importance)}`,
+        `Status ${formatTrackingStatusLabel(report.status)}`,
+        report.favorite ? "Favorite" : "",
         formatSavedAt(report.savedAt),
         `${report.images.length} image(s)`,
-      ].join(" | ");
+      ].filter(Boolean).join(" | ");
 
       return `
         <article class="saved-report-item">
           <strong>${escapeHtml(report.title)}</strong>
           <div class="saved-report-meta">${escapeHtml(meta)}</div>
           <div class="saved-report-preview">${escapeHtml(report.summary.oneLineSummary || "No summary")}</div>
+          ${report.outcome ? `<div class="saved-report-preview">${escapeHtml(report.outcome)}</div>` : ""}
           <div class="saved-report-actions">
             <button class="secondary-button" type="button" data-action="load" data-report-id="${escapeHtml(report.id)}">Load</button>
             <button class="ghost-button" type="button" data-action="delete" data-report-id="${escapeHtml(report.id)}">Delete</button>
@@ -1261,6 +1425,82 @@ function renderSavedReports() {
       `;
     })
     .join("");
+}
+
+function getFilteredSavedReports() {
+  const filteredReports = state.savedReports.filter((report) => {
+    const queryMatches =
+      state.savedReportFilters.query === "" ||
+      buildSavedReportSearchText(report).includes(state.savedReportFilters.query);
+    const statusMatches =
+      state.savedReportFilters.status === "all" ||
+      normalizeTrackingStatus(report.status) === state.savedReportFilters.status;
+    const favoriteMatches =
+      !state.savedReportFilters.favoriteOnly || Boolean(report.favorite);
+
+    return queryMatches && statusMatches && favoriteMatches;
+  });
+
+  return sortSavedReports(filteredReports, state.savedReportFilters.sort);
+}
+
+function buildSavedReportSearchText(report) {
+  return [
+    report.title,
+    report.symbol,
+    ...(report.tags || []),
+    report.summary?.oneLineSummary,
+    report.userMemo,
+    report.ocrText,
+    report.outcome,
+  ]
+    .filter(Boolean)
+    .map((value) => tidySentence(String(value)).toLowerCase())
+    .join(" ");
+}
+
+function sortSavedReports(reports, sortKey) {
+  const sortedReports = [...reports];
+
+  if (sortKey === "importance") {
+    return sortedReports.sort((a, b) => {
+      return (
+        clampImportance(b.importance) - clampImportance(a.importance) ||
+        compareSavedAtDescending(a.savedAt, b.savedAt)
+      );
+    });
+  }
+
+  if (sortKey === "signal") {
+    return sortedReports.sort((a, b) => {
+      return (
+        getSignalPriority(a) - getSignalPriority(b) ||
+        clampImportance(b.importance) - clampImportance(a.importance) ||
+        compareSavedAtDescending(a.savedAt, b.savedAt)
+      );
+    });
+  }
+
+  return sortedReports.sort((a, b) => compareSavedAtDescending(a.savedAt, b.savedAt));
+}
+
+function compareSavedAtDescending(a, b) {
+  return getSavedAtTime(b) - getSavedAtTime(a);
+}
+
+function getSavedAtTime(value) {
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+function getSignalPriority(report) {
+  const status = normalizeTrackingStatus(report.status);
+
+  if (status === "signal") return 0;
+  if (Boolean(report.favorite)) return 1;
+  if (status === "reviewed") return 2;
+  if (status === "new") return 3;
+  return 4;
 }
 
 function formatSummaryText(summary) {
@@ -1279,9 +1519,64 @@ function formatSummaryText(summary) {
 function resetWorkspace() {
   els.ocrText.value = "";
   els.userMemo.value = "";
+  if (els.symbolInput) els.symbolInput.value = "";
+  if (els.tagsInput) els.tagsInput.value = "";
+  if (els.importanceInput) els.importanceInput.value = "0";
+  if (els.statusInput) els.statusInput.value = "new";
+  if (els.favoriteInput) els.favoriteInput.checked = false;
+  if (els.outcomeInput) els.outcomeInput.value = "";
+  syncImportanceValue();
   clearCaptures();
   resetSummary();
   setStatus("New note ready.");
+}
+
+function syncImportanceValue() {
+  if (!els.importanceInput || !els.importanceValue) return;
+
+  const value = String(clampImportance(els.importanceInput.value));
+  els.importanceValue.value = value;
+  els.importanceValue.textContent = value;
+}
+
+function parseTags(value) {
+  return dedupe(
+    String(value || "")
+      .split(",")
+      .map((item) => tidySentence(item))
+      .filter(Boolean),
+  );
+}
+
+function clampImportance(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(5, Math.round(numeric)));
+}
+
+function normalizeTrackingStatus(value) {
+  const normalized = String(value || "new").toLowerCase();
+
+  if (["new", "reviewed", "signal", "archived"].includes(normalized)) {
+    return normalized;
+  }
+
+  return "new";
+}
+
+function formatTrackingStatusLabel(value) {
+  const normalized = normalizeTrackingStatus(value);
+
+  if (normalized === "reviewed") return "Reviewed";
+  if (normalized === "signal") return "Signal";
+  if (normalized === "archived") return "Archived";
+  return "New";
+}
+
+function escapeCsvCell(value) {
+  const text = String(value ?? "");
+  const escaped = text.replace(/"/g, "\"\"");
+  return /[",\n]/.test(escaped) ? `"${escaped}"` : escaped;
 }
 
 function syncCategoryButtons() {
