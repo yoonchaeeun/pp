@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Screenshot Note Builder</title>
+
+    <link rel="stylesheet" href="styles.css" />
+
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"
+    ></script>
+
+    <script defer src="game.js"></script>
+  </head>
+
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Private Knowledge Builder</p>
+        <h1>Screenshot Note Builder</h1>
+      </div>
+
+      <div class="top-actions">
+        <button
+          class="ghost-button"
+          id="clearAllButton"
+          type="button"
+        >
+          New Note
+        </button>
+      </div>
+    </header>
+
+    <section class="category-bar">
+      <button
+        class="category-button active"
+        data-category="stock"
+        type="button"
+      >
+        Stock
+      </button>
+
+      <button
+        class="category-button"
+        data-category="ai_column"
+        type="button"
+      >
+        AI Column
+      </button>
+    </section>
+
+    <main class="app-shell">
+      <div class="left-column">
+        <!-- OCR INPUT -->
+
+        <section
+          class="capture-panel panel"
+          aria-labelledby="captureTitle"
+        >
+          <div class="panel-heading">
+            <h2 id="captureTitle">OCR Input</h2>
+
+            <button
+              class="secondary-button"
+              id="pickImagesButton"
+              type="button"
+            >
+              Add Images
+            </button>
+
+            <input
+              id="imageInput"
+              type="file"
+              accept="image/*"
+              multiple
+            />
+          </div>
+
+          <div
+            class="drop-zone"
+            id="dropZone"
+            tabindex="0"
+          >
+            <strong>Paste Screenshots</strong>
+            <span>Ctrl+V, Drag & Drop, or Select Files</span>
+          </div>
+
+          <div class="capture-actions">
+            <button
+              class="primary-button"
+              id="runOcrButton"
+              type="button"
+            >
+              Run OCR
+            </button>
+
+            <button
+              class="ghost-button"
+              id="removeImagesButton"
+              type="button"
+            >
+              Clear Images
+            </button>
+          </div>
+
+          <div
+            class="progress-area"
+            aria-live="polite"
+          >
+            <div class="progress-track">
+              <span id="progressBar"></span>
+            </div>
+
+            <p id="statusText">Ready</p>
+          </div>
+
+          <div
+            class="capture-list"
+            id="captureList"
+          ></div>
+        </section>
+
+        <!-- NOTES -->
+
+        <section
+          class="text-panel panel"
+          aria-labelledby="textTitle"
+        >
+          <h2 id="textTitle">Notes</h2>
+
+          <div class="text-stack">
+            <label class="text-block">
+              OCR Text
+
+              <textarea
+                id="ocrText"
+                placeholder="Paste OCR text here"
+              ></textarea>
+            </label>
+
+            <label class="text-block">
+              User Memo
+
+              <textarea
+                id="userMemo"
+                placeholder="Write your thoughts and opinions"
+              ></textarea>
+            </label>
+          </div>
+
+          <div class="capture-actions">
+            <button
+              id="generateSummaryButton"
+              class="primary-button"
+              type="button"
+            >
+              Generate Summary
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- RESULT -->
+
+      <div class="right-column">
+        <section
+          class="note-panel panel"
+          aria-labelledby="resultTitle"
+        >
+          <div class="panel-heading">
+            <h2 id="resultTitle">Summary Result</h2>
+
+            <button
+              class="secondary-button"
+              id="copyResultButton"
+              type="button"
+            >
+              Copy Result
+            </button>
+          </div>
+
+          <div id="summaryResult">
+            <section class="summary-card">
+              <h3>One-line Summary</h3>
+
+              <p id="oneLineSummary">
+                No summary generated yet.
+              </p>
+            </section>
+
+            <section class="summary-card">
+              <h3>Key Points</h3>
+
+              <ul id="keyPoints">
+                <li>No data</li>
+              </ul>
+            </section>
+
+            <section class="summary-card">
+              <h3>Lessons Learned</h3>
+
+              <ul id="lessons">
+                <li>No data</li>
+              </ul>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
