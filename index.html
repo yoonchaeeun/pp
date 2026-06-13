@@ -180,6 +180,14 @@
             >
               Copy Result
             </button>
+
+            <button
+              class="ghost-button"
+              id="saveReportButton"
+              type="button"
+            >
+              Save Report
+            </button>
           </div>
 
           <div id="summaryResult">
@@ -207,6 +215,23 @@
               </ul>
             </section>
           </div>
+
+          <section
+            class="saved-panel"
+            aria-labelledby="savedReportsTitle"
+          >
+            <div class="saved-header">
+              <h3 id="savedReportsTitle">Saved Reports</h3>
+              <span id="savedReportsCount">0 saved</span>
+            </div>
+
+            <div
+              class="saved-list"
+              id="savedReportsList"
+            >
+              <div class="empty-state">No saved reports</div>
+            </div>
+          </section>
         </section>
       </div>
     </main>

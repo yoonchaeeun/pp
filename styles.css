@@ -374,6 +374,65 @@ textarea:focus,
   line-height: 1.55;
 }
 
+.saved-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.saved-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.saved-header span {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 760;
+}
+
+.saved-list {
+  display: grid;
+  gap: 10px;
+}
+
+.saved-report-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.saved-report-item strong {
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.saved-report-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.saved-report-preview {
+  color: var(--ink);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.saved-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-report-actions button {
+  flex: 1 1 120px;
+}
+
 @media (max-width: 980px) {
   .app-shell {
     grid-template-columns: 1fr;

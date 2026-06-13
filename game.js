@@ -77,6 +77,7 @@ const state = {
   loading: false,
   summary: null,
   nextAssetSequence: 1,
+  savedReports: [],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -99,23 +100,22 @@ const els = {
   clearText: $("#clearTextButton"),
   clearAll: $("#clearAllButton"),
   copyResult: $("#copyResultButton"),
+  saveReport: $("#saveReportButton"),
   oneLineSummary: $("#oneLineSummary"),
   keyPoints: $("#keyPoints"),
   lessons: $("#lessons"),
+  savedReportsCount: $("#savedReportsCount"),
+  savedReportsList: $("#savedReportsList"),
 };
 
+hydrateSavedReports();
 renderCaptures();
+renderSavedReports();
 
 els.categoryButtons.forEach((button) => {
   button.addEventListener("click", () => {
     state.category = button.dataset.category;
-
-
-    els.categoryButtons.forEach((item) => {
-      item.classList.toggle("active", item === button);
-    });
-
-
+    syncCategoryButtons();
   });
 });
 
@@ -142,6 +142,8 @@ els.dropZone.addEventListener("drop", (event) => {
 });
 
 document.addEventListener("paste", (event) => {
+  // TODO: Verify paste screenshot in browser.
+  // TODO: Verify no console errors after image paste.
   const items = [...event.clipboardData.items];
   const imageItems = items.filter((item) => item.type.startsWith("image/"));
 
@@ -209,6 +211,8 @@ if (els.clearText) {
 
 els.clearAll.addEventListener("click", resetWorkspace);
 els.copyResult.addEventListener("click", copyResult);
+els.saveReport.addEventListener("click", saveReport);
+els.savedReportsList.addEventListener("click", handleSavedReportClick);
 
 function addFiles(files) {
   const imageFiles = files.filter((file) => file.type.startsWith("image/"));
@@ -239,6 +243,7 @@ async function runOcr() {
     return;
   }
 
+  // TODO: Verify OCR with real Tesseract CDN.
   state.ocrRunning = true;
   els.runOcr.disabled = true;
   els.removeImages.disabled = true;
@@ -344,7 +349,7 @@ function clearCaptures() {
 }
 
 async function generateSummary() {
-  const ocrText = cleanOcrText(els.ocrText.value);
+  const ocrText = cleanTextForSummary(els.ocrText.value);
   const userMemo = els.userMemo.value.trim();
 
   if (!state.category) {
@@ -442,85 +447,177 @@ function buildSummaryContext(payload) {
 }
 
 function buildStockSummaryData(context) {
-  const selector = createLineSelector(context.lines, context.memoLines);
-  const topicLabel = formatTopicLabel(context.topics, "the current market setup");
-  const trendLine = pickAngleLine(selector, stockKeywordGroups.trend);
-  const supportLine = pickAngleLine(selector, stockKeywordGroups.supportResistance);
-  const riskLine = pickAngleLine(selector, stockKeywordGroups.risk);
-  const actionLine = pickAngleLine(selector, stockKeywordGroups.action);
-  const lessonLine = pickAngleLine(selector, stockKeywordGroups.lesson);
-
-  const trendPoint = makeAnglePoint(
-    "Trend",
-    trendLine,
-    `The note centers on how ${topicLabel} is changing and whether momentum is strengthening or fading.`,
-  );
-  const supportPoint = makeAnglePoint(
-    "Support/Resistance",
-    supportLine,
-    buildSupportResistanceFallback(context.priceLevels),
-  );
-  const riskPoint = makeAnglePoint(
-    "Risk",
-    riskLine,
-    "Define downside risk first and set the invalidation level before taking a new position.",
-  );
-  const actionPoint = makeAnglePoint(
-    "Action Idea",
-    actionLine,
-    buildStockActionFallback(trendLine, context.priceLevels),
-  );
-  const lessonPoint = makeAnglePoint(
-    "Lesson",
-    lessonLine || context.memoText,
-    "Turn the note into a checklist with entry, invalidation, and review points before acting.",
-  );
-
   return {
-    oneLineSummary: makeOneLine(
-      `This stock note focuses on ${toSentenceFragment(trendPoint).toLowerCase()} and keeps attention on ${toSentenceFragment(riskPoint).toLowerCase()}.`,
-    ),
-    keyPoints: [trendPoint, supportPoint, riskPoint, actionPoint],
-    lessons: [lessonPoint],
+    oneLineSummary: buildStockOneLineSummary(context),
+    keyPoints: dedupe([
+      buildStockFlowPoint(context),
+      buildStockLevelPoint(context),
+      buildStockRiskPoint(context),
+      buildStockActionPoint(context),
+    ]).slice(0, 4),
+    lessons: dedupe([buildStockLessonPoint(context)]).slice(0, 2),
   };
 }
 
 function buildAiColumnSummaryData(context) {
-  const selector = createLineSelector(context.lines, context.memoLines);
-  const topicLabel = formatTopicLabel(context.topics, "the current AI workflow shift");
-  const mainArgumentLine = pickAngleLine(selector, aiKeywordGroups.mainArgument);
-  const technologyTrendLine = pickAngleLine(selector, aiKeywordGroups.technologyTrend);
-  const productivityLine = pickAngleLine(selector, aiKeywordGroups.productivityInsight);
-  const takeawayLine = pickAngleLine(selector, aiKeywordGroups.personalTakeaway);
-
-  const mainArgumentPoint = makeAnglePoint(
-    "Main Argument",
-    mainArgumentLine,
-    `The column argues that ${topicLabel} matters because it changes how people make decisions and structure work.`,
-  );
-  const technologyTrendPoint = makeAnglePoint(
-    "Technology Trend",
-    technologyTrendLine,
-    buildAiTrendFallback(context.topics, context.images.length),
-  );
-  const productivityPoint = makeAnglePoint(
-    "Productivity Insight",
-    productivityLine,
-    buildProductivityFallback(context.memoText, context.topics),
-  );
-  const takeawayPoint = makeAnglePoint(
-    "Personal Takeaway",
-    takeawayLine || context.memoText,
-    "Pick one concrete workflow improvement from the note and apply it to the next real task.",
-  );
-
   return {
-    oneLineSummary: makeOneLine(
-      `This AI column frames ${toSentenceFragment(mainArgumentPoint).toLowerCase()} and connects it to ${toSentenceFragment(productivityPoint).toLowerCase()}.`,
-    ),
-    keyPoints: [mainArgumentPoint, technologyTrendPoint, productivityPoint],
-    lessons: [takeawayPoint],
+    oneLineSummary: buildAiOneLineSummary(context),
+    keyPoints: dedupe([
+      buildAiMainPoint(context),
+      buildAiTrendPoint(context),
+      buildAiProductivityPoint(context),
+    ]).slice(0, 4),
+    lessons: dedupe([buildAiTakeawayPoint(context)]).slice(0, 2),
   };
+}
+
+function buildStockOneLineSummary(context) {
+  return makeOneLine(`${buildStockFlowPoint(context)} ${buildStockActionPoint(context)}`);
+}
+
+function buildStockFlowPoint(context) {
+  const sourceText = context.sourceText.toLowerCase();
+
+  if (hasAnyKeyword(sourceText, ["하락", "약세", "이탈", "조정", "breakdown", "bear"])) {
+    return "전반 흐름은 하락 압력을 가볍게 보기보다 추가 약세 가능성까지 열어 두고 확인하는 편이 자연스럽다.";
+  }
+
+  if (hasAnyKeyword(sourceText, ["상승", "반등", "돌파", "강세", "breakout", "bull"])) {
+    return "전반 흐름은 반등이나 상승 가능성이 보이지만 추격보다 확인을 우선하는 보수적인 해석이 더 적절하다.";
+  }
+
+  return "전반 흐름은 방향을 단정하기보다 핵심 구간을 확인하면서 대응해야 한다는 쪽에 가깝다.";
+}
+
+function buildStockLevelPoint(context) {
+  if (context.priceLevels.length >= 2) {
+    return `${context.priceLevels[0]} 부근과 ${context.priceLevels[1]} 부근을 핵심 가격 구간으로 보고, 지지와 저항 반응을 먼저 확인하는 편이 좋다.`;
+  }
+
+  if (context.priceLevels.length === 1) {
+    return `${context.priceLevels[0]} 부근이 중요한 기준선으로 보여 해당 구간의 반응을 중심으로 판단하는 편이 적절하다.`;
+  }
+
+  return "가격은 단일 방향 해석보다 지지와 저항이 겹치는 구간을 먼저 추려서 대응하는 방식이 더 안정적이다.";
+}
+
+function buildStockRiskPoint(context) {
+  const sourceText = context.sourceText.toLowerCase();
+
+  if (hasAnyKeyword(sourceText, ["변동성", "리스크", "손절", "주의", "경계", "위험"])) {
+    return "리스크 관리는 변동성 확대 가능성을 전제로 두고 손절 기준과 대응 순서를 먼저 정해야 한다.";
+  }
+
+  return "리스크는 방향 판단이 늦어질 때보다 대응 기준이 없을 때 커지므로 손실 제한 조건을 먼저 세우는 편이 중요하다.";
+}
+
+function buildStockActionPoint(context) {
+  if (context.memoText) {
+    return describeMemoIntent(context.memoText, "stock");
+  }
+
+  if (context.priceLevels.length > 0) {
+    return `${context.priceLevels[0]} 부근 반응을 확인한 뒤 작게 대응 범위를 넓혀 가는 방식이 더 안전하다.`;
+  }
+
+  return "실행은 성급한 진입보다 기준 구간 확인 이후에 분할로 대응하는 쪽이 더 무난하다.";
+}
+
+function buildStockLessonPoint(context) {
+  if (context.memoText) {
+    return "이번 메모의 핵심은 방향 예측보다 먼저 세운 기준이 실제 대응의 질을 좌우한다는 점이다.";
+  }
+
+  return "이번 노트의 교훈은 추세 해석보다 먼저 대응 기준과 복기 포인트를 정리해 두는 습관이 중요하다는 점이다.";
+}
+
+function buildAiOneLineSummary(context) {
+  return makeOneLine(`${buildAiMainPoint(context)} ${buildAiTakeawayPoint(context)}`);
+}
+
+function buildAiMainPoint(context) {
+  const sourceText = context.sourceText.toLowerCase();
+
+  if (hasAnyKeyword(sourceText, ["에이전트", "agent", "자동화", "workflow", "워크플로"])) {
+    return "핵심 메시지는 AI를 단일 기능이 아니라 여러 단계를 이어 주는 작업 흐름으로 이해해야 한다는 점이다.";
+  }
+
+  if (hasAnyKeyword(sourceText, ["생산성", "효율", "업무", "process", "work"])) {
+    return "핵심 메시지는 AI의 가치를 기술 이름보다 실제 업무 방식과 생산성 변화에서 읽어야 한다는 점이다.";
+  }
+
+  return "핵심 메시지는 AI 활용을 아이디어 수준이 아니라 실제 실행 방식의 변화로 연결해야 한다는 점이다.";
+}
+
+function buildAiTrendPoint(context) {
+  const sourceText = context.sourceText.toLowerCase();
+
+  if (hasAnyKeyword(sourceText, ["에이전트", "agent", "자동화", "workflow", "워크플로"])) {
+    return "기술 흐름은 한 번의 답변보다 여러 단계를 이어 주는 자동화와 워크플로 중심으로 이동하고 있다.";
+  }
+
+  if (hasAnyKeyword(sourceText, ["모델", "tool", "platform", "도구"])) {
+    return "기술 흐름은 개별 도구 비교보다 실제 작업에 자연스럽게 붙는 사용 방식 쪽으로 무게가 옮겨가고 있다.";
+  }
+
+  return "기술 흐름은 실험적인 사용을 넘어 반복 가능한 작업 루틴으로 정착되는 방향에 가깝다.";
+}
+
+function buildAiProductivityPoint(context) {
+  const sourceText = context.sourceText.toLowerCase();
+  const memoText = context.memoText.toLowerCase();
+
+  if (hasAnyKeyword(sourceText, ["반복", "자동화", "생산성", "정리"])) {
+    return "생산성 측면에서는 반복 작업을 줄이고 정리 속도를 높이는 방식으로 효과를 확인하기 쉬워 보인다.";
+  }
+
+  if (hasAnyKeyword(memoText, ["문서", "작성", "정리", "자동화"])) {
+    return "생산성 측면에서는 문서 작성이나 정리 같은 반복 업무부터 작게 적용할 때 체감 효과가 빠를 가능성이 크다.";
+  }
+
+  return "생산성 측면에서는 작은 업무 단위부터 적용해 반복 시간을 줄이는 방식이 가장 현실적인 접근이다.";
+}
+
+function buildAiTakeawayPoint(context) {
+  if (context.memoText) {
+    return describeMemoIntent(context.memoText, "ai");
+  }
+
+  return "실천 포인트는 당장 다음 작업에서 작은 자동화 실험 하나를 정해 실제 루틴에 연결해 보는 것이다.";
+}
+
+function describeMemoIntent(memoText, category) {
+  const lowerMemoText = memoText.toLowerCase();
+
+  if (category === "stock") {
+    if (hasAnyKeyword(lowerMemoText, ["손절", "기준", "원칙"])) {
+      return "메모를 보면 진입 자체보다 손절 기준과 대응 원칙을 먼저 정리해 두려는 의도가 분명하다.";
+    }
+
+    if (hasAnyKeyword(lowerMemoText, ["관망", "기다", "확인"])) {
+      return "메모를 보면 서두르기보다 확인 구간을 충분히 본 뒤 대응하겠다는 태도가 중심에 있다.";
+    }
+
+    if (hasAnyKeyword(lowerMemoText, ["분할", "비중", "매수", "매도"])) {
+      return "메모를 보면 한 번에 결론을 내리기보다 비중을 나눠서 대응하려는 전략이 중요하게 잡혀 있다.";
+    }
+
+    return "메모를 보면 본인만의 대응 기준을 먼저 세운 뒤 움직이려는 관점이 분명하게 드러난다.";
+  }
+
+  if (hasAnyKeyword(lowerMemoText, ["자동화", "적용", "실험", "다음"])) {
+    return "메모를 보면 다음 작업부터 자동화를 작게 적용해 실제 루틴으로 옮기려는 방향이 분명하다.";
+  }
+
+  if (hasAnyKeyword(lowerMemoText, ["문서", "작성", "정리", "기록"])) {
+    return "메모를 보면 문서 작성과 정리 같은 반복 업무에 먼저 연결해 보려는 실천 의지가 읽힌다.";
+  }
+
+  return "메모를 보면 아이디어를 읽고 끝내지 않고 바로 실행 방식으로 옮겨 보려는 의도가 분명하다.";
+}
+
+function hasAnyKeyword(text, keywords) {
+  return keywords.some((keyword) => text.includes(keyword.toLowerCase()));
 }
 
 function createLineSelector(...groups) {
@@ -701,6 +798,195 @@ async function copyResult() {
   }
 }
 
+function saveReport() {
+  if (!state.summary) {
+    setStatus("No summary to save.");
+    return;
+  }
+
+  const report = createSavedReportRecord();
+  state.savedReports = [report, ...state.savedReports].slice(0, 20);
+  persistSavedReports();
+  renderSavedReports();
+  setStatus("Report saved.");
+}
+
+function createSavedReportRecord() {
+  return {
+    id: makeId(),
+    title: buildSavedReportTitle(),
+    category: state.category,
+    savedAt: new Date().toISOString(),
+    ocrText: els.ocrText.value.trim(),
+    userMemo: els.userMemo.value.trim(),
+    images: state.captures.map(({ id, name, assetName, createdAt }) => ({
+      id,
+      name,
+      assetName,
+      createdAt,
+    })),
+    summary: normalizeSummaryRecord(state.summary),
+  };
+}
+
+function buildSavedReportTitle() {
+  const summaryTitle = tidySentence(state.summary?.oneLineSummary || "");
+
+  if (summaryTitle) {
+    return summaryTitle.length > 72 ? `${summaryTitle.slice(0, 69)}...` : summaryTitle;
+  }
+
+  return `${getCategoryLabel(state.category)} Report`;
+}
+
+function handleSavedReportClick(event) {
+  const actionButton = event.target.closest("button[data-action]");
+  if (!actionButton) return;
+
+  const reportId = actionButton.dataset.reportId;
+  if (!reportId) return;
+
+  if (actionButton.dataset.action === "load") {
+    loadSavedReport(reportId);
+    return;
+  }
+
+  if (actionButton.dataset.action === "delete") {
+    deleteSavedReport(reportId);
+  }
+}
+
+function loadSavedReport(reportId) {
+  const report = state.savedReports.find((item) => item.id === reportId);
+  if (!report) {
+    setStatus("Saved report not found.");
+    return;
+  }
+
+  state.category = report.category || "stock";
+  syncCategoryButtons();
+  els.ocrText.value = report.ocrText || "";
+  els.userMemo.value = report.userMemo || "";
+  state.summary = normalizeSummaryRecord(report.summary);
+  renderSummary(state.summary);
+  setStatus("Saved report loaded.");
+}
+
+function deleteSavedReport(reportId) {
+  const nextReports = state.savedReports.filter((item) => item.id !== reportId);
+
+  if (nextReports.length === state.savedReports.length) {
+    setStatus("Saved report not found.");
+    return;
+  }
+
+  state.savedReports = nextReports;
+  persistSavedReports();
+  renderSavedReports();
+  setStatus("Saved report deleted.");
+}
+
+function hydrateSavedReports() {
+  state.savedReports = loadSavedReports();
+}
+
+function loadSavedReports() {
+  const storage = getAppStorage();
+  if (!storage) return [];
+
+  try {
+    const raw = storage.getItem(storageKey) || storage.getItem(legacyStorageKey);
+    if (!raw) return [];
+
+    const parsed = JSON.parse(raw);
+    const reports = Array.isArray(parsed) ? parsed : parsed.savedReports;
+    if (!Array.isArray(reports)) return [];
+
+    return reports.map(normalizeSavedReportRecord).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedReports() {
+  const storage = getAppStorage();
+  if (!storage) return;
+
+  try {
+    storage.setItem(
+      storageKey,
+      JSON.stringify({
+        savedReports: state.savedReports,
+      }),
+    );
+  } catch {
+    setStatus("Report save failed.");
+  }
+}
+
+function getAppStorage() {
+  try {
+    return globalThis.localStorage || window.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSavedReportRecord(report) {
+  if (!report || typeof report !== "object") return null;
+
+  return {
+    id: String(report.id || makeId()),
+    title: tidySentence(report.title || "Saved Report") || "Saved Report",
+    category: report.category === "ai_column" ? "ai_column" : "stock",
+    savedAt: report.savedAt || new Date().toISOString(),
+    ocrText: String(report.ocrText || ""),
+    userMemo: String(report.userMemo || ""),
+    images: Array.isArray(report.images) ? report.images : [],
+    summary: normalizeSummaryRecord(report.summary),
+  };
+}
+
+function normalizeSummaryRecord(summary) {
+  return {
+    oneLineSummary: String(summary?.oneLineSummary || ""),
+    keyPoints: Array.isArray(summary?.keyPoints) ? summary.keyPoints.map((item) => String(item)) : [],
+    lessons: Array.isArray(summary?.lessons) ? summary.lessons.map((item) => String(item)) : [],
+  };
+}
+
+function renderSavedReports() {
+  const count = state.savedReports.length;
+  els.savedReportsCount.textContent = `${count} saved`;
+
+  if (count === 0) {
+    els.savedReportsList.innerHTML = '<div class="empty-state">No saved reports</div>';
+    return;
+  }
+
+  els.savedReportsList.innerHTML = state.savedReports
+    .map((report) => {
+      const meta = [
+        getCategoryLabel(report.category),
+        formatSavedAt(report.savedAt),
+        `${report.images.length} image(s)`,
+      ].join(" | ");
+
+      return `
+        <article class="saved-report-item">
+          <strong>${escapeHtml(report.title)}</strong>
+          <div class="saved-report-meta">${escapeHtml(meta)}</div>
+          <div class="saved-report-preview">${escapeHtml(report.summary.oneLineSummary || "No summary")}</div>
+          <div class="saved-report-actions">
+            <button class="secondary-button" type="button" data-action="load" data-report-id="${escapeHtml(report.id)}">Load</button>
+            <button class="ghost-button" type="button" data-action="delete" data-report-id="${escapeHtml(report.id)}">Delete</button>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
 function formatSummaryText(summary) {
   return [
     "One-line Summary",
@@ -720,6 +1006,12 @@ function resetWorkspace() {
   clearCaptures();
   resetSummary();
   setStatus("New note ready.");
+}
+
+function syncCategoryButtons() {
+  els.categoryButtons.forEach((button) => {
+    button.classList.toggle("active", button.dataset.category === state.category);
+  });
 }
 
 async function preprocessImageForOcr(file) {
@@ -925,6 +1217,10 @@ function canvasToBlob(canvas) {
 }
 
 function cleanOcrText(text) {
+  return normalizeOcrText(text);
+}
+
+function cleanTextForSummary(text) {
   const lines = getFilteredOcrLines(text);
 
   const blocks = [];
@@ -1113,6 +1409,23 @@ function updateProgress(value) {
 
 function setStatus(message) {
   els.status.textContent = message;
+}
+
+function getCategoryLabel(category) {
+  return category === "ai_column" ? "AI Column" : "Stock";
+}
+
+function formatSavedAt(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown time";
+
+  return date.toLocaleString("ko-KR", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function delay(ms) {
